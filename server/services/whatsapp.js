@@ -1,5 +1,6 @@
 ﻿const path = require('path');
 const fs = require('fs');
+const os = require('os');
 const pino = require('pino');
 const qrcode = require('qrcode');
 const {
@@ -11,7 +12,9 @@ const {
   makeCacheableSignalKeyStore,
 } = require('@whiskeysockets/baileys');
 
-const AUTH_DIR = path.join(__dirname, '../data/wa_auth');
+const AUTH_DIR = process.env.VERCEL
+  ? path.join(os.tmpdir(), 'goldsgym-wa-auth')
+  : path.join(__dirname, '../data/wa_auth');
 const waLogger = pino({ level: 'silent' });
 
 let sock = null;

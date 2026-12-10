@@ -1,5 +1,5 @@
 ﻿import { useEffect, useState, useCallback, useRef } from 'react';
-import { api, getToken, setToken } from './api';
+import { api, getToken, setToken, resolveAssetUrl } from './api';
 
 /* ---------------- WhatsApp QR Modal ---------------- */
 function WhatsAppModal({ wa, onClose, onRefresh }) {
@@ -592,9 +592,9 @@ function Send({ cfg, activeCount, onSent, wa, onOpenWaModal }) {
             {camp.mediaUrl && (
               <div className="camp-media-box">
                 {camp.mediaType === 'video' ? (
-                  <video src={camp.mediaUrl} controls className="camp-media-vid" />
+                  <video src={resolveAssetUrl(camp.mediaUrl)} controls className="camp-media-vid" />
                 ) : (
-                  <img src={camp.mediaUrl} alt={camp.title} className="camp-media-img" />
+                  <img src={resolveAssetUrl(camp.mediaUrl)} alt={camp.title} className="camp-media-img" />
                 )}
               </div>
             )}
@@ -740,7 +740,7 @@ function History({ refreshKey, wa, onSelectCampaign }) {
                 <td>
                   {c.mediaUrl ? (
                     <a
-                      href={c.mediaUrl}
+                      href={resolveAssetUrl(c.mediaUrl)}
                       target="_blank"
                       rel="noreferrer"
                       className={`media-tag ${c.mediaType === 'video' ? 'vid' : 'img'}`}

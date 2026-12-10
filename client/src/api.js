@@ -1,4 +1,12 @@
-﻿export function getToken() { return localStorage.getItem('gg_token'); }
+﻿const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/+$/, '');
+
+export function resolveAssetUrl(url) {
+  if (!url) return url;
+  if (/^https?:\/\//i.test(url)) return url;
+  return API_BASE + (url.startsWith('/') ? url : '/' + url);
+}
+
+export function getToken() { return localStorage.getItem('gg_token'); }
 export function setToken(t) { t ? localStorage.setItem('gg_token', t) : localStorage.removeItem('gg_token'); }
 
 export async function api(path, { method = 'GET', body } = {}) {
@@ -8,7 +16,7 @@ export async function api(path, { method = 'GET', body } = {}) {
     headers['Content-Type'] = 'application/json';
   }
 
-  const res = await fetch('/api' + path, {
+  const res = await fetch(API_BASE + '/api' + path, {
     method,
     headers,
     body: isFormData ? body : (body ? JSON.stringify(body) : undefined),

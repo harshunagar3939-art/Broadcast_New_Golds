@@ -1,5 +1,6 @@
 ﻿const path = require('path');
 const fs = require('fs');
+const os = require('os');
 
 // Ensure .env is always loaded from server directory regardless of current working directory
 require('dotenv').config({ path: path.join(__dirname, '.env') });
@@ -15,6 +16,21 @@ const app = express();
 app.use(cors());
 app.use(express.json({ limit: '1mb' }));
 
+// Reuse MongoDB connection across serverless invocations
+let dbConnectPromise = null;
+async function connectDB() {
+  if (mongoose.connection.readyState === 1) return mongoose.connection;
+  if (!dbConnectPromise) {
+    const mongoUri = process.env.MONGO_URI || 'mongodb://127.0.0.1:27017/goldsgym';
+    dbConnectPromise = mongoose.connect(mongoUri).catch((err) => {
+      dbConnectPromise = null;
+      throw err;
+    });
+  }
+  await dbConnectPromise;
+  return mongoose.connection;
+}
+
 app.use('/api/auth', authRouter);
 app.use('/api/whatsapp', requireAuth, require('./routes/whatsapp'));
 app.use('/api/contacts', requireAuth, require('./routes/contacts'));
@@ -23,12 +39,14 @@ app.use('/api/config', requireAuth, (req, res) =>
   res.json({ max: Number(process.env.MAX_RECIPIENTS) || 1000, channel: process.env.DEFAULT_CHANNEL || 'mock' })
 );
 
-// Serve uploaded media
-const uploadsDir = path.join(__dirname, 'uploads');
+// Serve uploaded media (use /tmp on read-only serverless environments like Vercel)
+const uploadsDir = process.env.VERCEL
+  ? path.join(os.tmpdir(), 'goldsgym-uploads')
+  : path.join(__dirname, 'uploads');
 if (!fs.existsSync(uploadsDir)) {
   fs.mkdirSync(uploadsDir, { recursive: true });
 }
-app.use('/uploads', express.static(uploadsDir));
+app.use(['/uploads', '/api/uploads'], express.static(uploadsDir));
 
 // Serve React production build
 const dist = path.join(__dirname, '../client/dist');
@@ -71,37 +89,38 @@ app.get('*', (req, res, next) => {
   `);
 });
 
-const mongoUri = process.env.MONGO_URI || 'mongodb://127.0.0.1:27017/goldsgym';
+if (require.main === module) {
+  connectDB()
+    .then(() => {
+      const port = Number(process.env.PORT) || 5000;
+      const server = app.listen(port, () => {
+        console.log(`Server running at: http://localhost:${port}`);
+        autoInitWhatsApp();
+      });
 
-mongoose
-  .connect(mongoUri)
-  .then(() => {
-    const port = Number(process.env.PORT) || 5000;
-    const server = app.listen(port, () => {
-      console.log(`Server running at: http://localhost:${port}`);
-      autoInitWhatsApp();
-    });
+      server.on('error', (err) => {
+        if (err.code === 'EADDRINUSE') {
+          console.error(`\n[ERROR] Port ${port} is already in use by another application or server instance.`);
+          console.error(`Please close any existing process using port ${port} or update PORT in server/.env\n`);
+        } else {
+          console.error('Server error:', err.message);
+        }
+        process.exit(1);
+      });
 
-    server.on('error', (err) => {
-      if (err.code === 'EADDRINUSE') {
-        console.error(`\n[ERROR] Port ${port} is already in use by another application or server instance.`);
-        console.error(`Please close any existing process using port ${port} or update PORT in server/.env\n`);
-      } else {
-        console.error('Server error:', err.message);
-      }
+      const shutdown = () => {
+        server.close(() => {
+          mongoose.connection.close(false).then(() => process.exit(0)).catch(() => process.exit(0));
+        });
+      };
+      process.on('SIGTERM', shutdown);
+      process.on('SIGINT', shutdown);
+    })
+    .catch((e) => {
+      console.error('Failed to connect to MongoDB:', e.message);
+      console.error('Ensure MongoDB is installed and running locally, or configure a valid MONGO_URI in server/.env');
       process.exit(1);
     });
+}
 
-    const shutdown = () => {
-      server.close(() => {
-        mongoose.connection.close(false).then(() => process.exit(0)).catch(() => process.exit(0));
-      });
-    };
-    process.on('SIGTERM', shutdown);
-    process.on('SIGINT', shutdown);
-  })
-  .catch((e) => {
-    console.error('Failed to connect to MongoDB:', e.message);
-    console.error('Ensure MongoDB is installed and running locally, or configure a valid MONGO_URI in server/.env');
-    process.exit(1);
-  });
+module.exports = { app, connectDB };

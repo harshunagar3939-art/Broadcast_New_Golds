@@ -1,12 +1,15 @@
 ﻿const path = require('path');
 const fs = require('fs');
+const os = require('os');
 const router = require('express').Router();
 const multer = require('multer');
 const Campaign = require('../models/Campaign');
 const Contact = require('../models/Contact');
 const { runCampaign, runCampaignForPhones, resumeCampaign } = require('../services/sender');
 
-const uploadsDir = path.join(__dirname, '../uploads');
+const uploadsDir = process.env.VERCEL
+  ? path.join(os.tmpdir(), 'goldsgym-uploads')
+  : path.join(__dirname, '../uploads');
 if (!fs.existsSync(uploadsDir)) {
   fs.mkdirSync(uploadsDir, { recursive: true });
 }
