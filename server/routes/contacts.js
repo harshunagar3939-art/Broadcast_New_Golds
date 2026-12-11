@@ -11,39 +11,48 @@ const upload = multer({
 
 // List + search
 router.get('/', async (req, res) => {
-  const { search = '', page = 1 } = req.query;
-  const limit = 50;
-  const digits = search.replace(/\D/g, '');
-  const q = search
-    ? { $or: [{ phone: new RegExp(digits || '^$') }, { name: new RegExp(search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i') }] }
-    : {};
-  const [items, total] = await Promise.all([
-    Contact.find(q).sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit),
-    Contact.countDocuments(q),
-  ]);
-  res.json({ items, total, pages: Math.ceil(total / limit) });
+  try {
+    const { search = '', page = 1 } = req.query;
+    const pageNum = Math.max(1, parseInt(page, 10) || 1);
+    const limit = 50;
+    const digits = search.replace(/\D/g, '');
+    const q = search
+      ? { $or: [{ phone: new RegExp(digits || '^$') }, { name: new RegExp(search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i') }] }
+      : {};
+    const [items, total] = await Promise.all([
+      Contact.find(q).sort({ createdAt: -1 }).skip((pageNum - 1) * limit).limit(limit),
+      Contact.countDocuments(q),
+    ]);
+    res.json({ items, total, pages: Math.ceil(total / limit) });
+  } catch (err) {
+    res.status(500).json({ error: err.message || 'Failed to load contacts' });
+  }
 });
 
 // Single or bulk contacts via plain text
 router.post('/', async (req, res) => {
-  const { text = '' } = req.body;
-  const lines = String(text).split(/\n|;/).map((l) => l.trim()).filter(Boolean);
-  let added = 0, duplicate = 0;
-  const invalid = [];
-  for (const line of lines) {
-    const m = line.match(/^(.*?)[,\t ]*([+\d][\d\s\-]{8,})$/);
-    const name = m ? m[1].trim() : '';
-    const phone = normalize(m ? m[2] : line);
-    if (!phone) { invalid.push(line); continue; }
-    try {
-      await Contact.create({ name, phone });
-      added++;
-    } catch (e) {
-      if (e.code === 11000) duplicate++;
-      else throw e;
+  try {
+    const { text = '' } = req.body;
+    const lines = String(text).split(/\n|;/).map((l) => l.trim()).filter(Boolean);
+    let added = 0, duplicate = 0;
+    const invalid = [];
+    for (const line of lines) {
+      const m = line.match(/^(.*?)[,\t ]*([+\d][\d\s\-]{8,})$/);
+      const name = m ? m[1].trim() : '';
+      const phone = normalize(m ? m[2] : line);
+      if (!phone) { invalid.push(line); continue; }
+      try {
+        await Contact.create({ name, phone });
+        added++;
+      } catch (e) {
+        if (e.code === 11000) duplicate++;
+        else throw e;
+      }
     }
+    res.json({ added, duplicate, invalid });
+  } catch (err) {
+    res.status(500).json({ error: err.message || 'Failed to save contacts' });
   }
-  res.json({ added, duplicate, invalid });
 });
 
 // Upload Excel / CSV file (.xlsx, .xls, .csv) and import contacts
@@ -149,13 +158,22 @@ router.post('/upload', upload.single('file'), async (req, res) => {
 });
 
 router.patch('/:id', async (req, res) => {
-  const c = await Contact.findByIdAndUpdate(req.params.id, { active: !!req.body.active }, { new: true });
-  res.json(c);
+  try {
+    const c = await Contact.findByIdAndUpdate(req.params.id, { active: !!req.body.active }, { new: true });
+    if (!c) return res.status(404).json({ error: 'Contact not found' });
+    res.json(c);
+  } catch (err) {
+    res.status(500).json({ error: err.message || 'Failed to update contact' });
+  }
 });
 
 router.delete('/:id', async (req, res) => {
-  await Contact.findByIdAndDelete(req.params.id);
-  res.json({ ok: true });
+  try {
+    await Contact.findByIdAndDelete(req.params.id);
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({ error: err.message || 'Failed to delete contact' });
+  }
 });
 
 module.exports = router;

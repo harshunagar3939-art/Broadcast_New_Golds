@@ -13,28 +13,75 @@ const { router: authRouter, requireAuth } = require('./routes/auth');
 const { autoInitWhatsApp } = require('./services/whatsapp');
 
 const app = express();
-app.use(cors());
+
+const allowedOrigins = (process.env.CORS_ORIGIN || process.env.CLIENT_URL || '')
+  .split(',')
+  .map((s) => s.trim())
+  .filter(Boolean);
+
+app.use(
+  cors({
+    origin(origin, callback) {
+      if (
+        !origin ||
+        /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin) ||
+        /\.vercel\.app$/.test(origin) ||
+        allowedOrigins.includes('*') ||
+        allowedOrigins.includes(origin)
+      ) {
+        return callback(null, true);
+      }
+      return callback(new Error('Not allowed by CORS'));
+    },
+    methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization'],
+  })
+);
 app.use(express.json({ limit: '1mb' }));
 
 // Reuse MongoDB connection across serverless invocations
 let dbConnectPromise = null;
 async function connectDB() {
   if (mongoose.connection.readyState === 1) return mongoose.connection;
+  const isProd = Boolean(process.env.VERCEL || process.env.NODE_ENV === 'production');
+  if (isProd && !process.env.MONGO_URI) {
+    throw new Error('MONGO_URI environment variable is not set for production (MongoDB Atlas URI required)');
+  }
   if (!dbConnectPromise) {
     const mongoUri = process.env.MONGO_URI || 'mongodb://127.0.0.1:27017/goldsgym';
-    dbConnectPromise = mongoose.connect(mongoUri).catch((err) => {
-      dbConnectPromise = null;
-      throw err;
-    });
+    dbConnectPromise = mongoose
+      .connect(mongoUri, { serverSelectionTimeoutMS: 5000 })
+      .catch((err) => {
+        dbConnectPromise = null;
+        throw err;
+      });
   }
   await dbConnectPromise;
   return mongoose.connection;
 }
 
+const ensureDb = async (req, res, next) => {
+  try {
+    await connectDB();
+    next();
+  } catch (err) {
+    res.status(500).json({ error: err.message || 'Database connection failed' });
+  }
+};
+
+app.get('/api/health', async (req, res) => {
+  try {
+    await connectDB();
+    res.json({ ok: true, db: mongoose.connection.readyState === 1 ? 'connected' : 'disconnected' });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
 app.use('/api/auth', authRouter);
 app.use('/api/whatsapp', requireAuth, require('./routes/whatsapp'));
-app.use('/api/contacts', requireAuth, require('./routes/contacts'));
-app.use('/api/campaigns', requireAuth, require('./routes/campaigns'));
+app.use('/api/contacts', requireAuth, ensureDb, require('./routes/contacts'));
+app.use('/api/campaigns', requireAuth, ensureDb, require('./routes/campaigns'));
 app.use('/api/config', requireAuth, (req, res) =>
   res.json({ max: Number(process.env.MAX_RECIPIENTS) || 1000, channel: process.env.DEFAULT_CHANNEL || 'mock' })
 );
@@ -87,6 +134,16 @@ app.get('*', (req, res, next) => {
       </body>
     </html>
   `);
+});
+
+app.use('/api/*', (req, res) => {
+  res.status(404).json({ error: 'API endpoint not found' });
+});
+
+app.use((err, req, res, next) => {
+  console.error('Unhandled server error:', err.message);
+  if (res.headersSent) return next(err);
+  res.status(err.status || 500).json({ error: err.message || 'Internal server error' });
 });
 
 if (require.main === module) {
